@@ -1,0 +1,19 @@
+{
+  "mcacorpses.revive.success": "%s has been restored to life!",
+  "mcacorpses.revive.already_alive": "%s is already alive in the world.",
+  "mcacorpses.revive.already_revived": "This corpse has already been revived.",
+  "mcacorpses.revive.zombie_disabled": "Zombie villager corpses cannot be revived with the Staff of Life.",
+  "mcacorpses.revive.skeleton_disabled": "Skeletal corpses are too decayed to be revived.",
+  "mcacorpses.revive.no_data": "This corpse does not contain enough spirit to be revived.",
+  "mcacorpses.revive.failed": "Could not restore %s to life.",
+  "mcacorpses.incident.corpse_looted": "Looted a villager's corpse",
+  "mcacorpses.gossip.corpse_looted": "%s robbed %s's body without a shred of shame.",
+  "mcacorpses.incident.villager_revived": "Revived a fallen villager",
+  "mcacorpses.gossip.villager_revived": "%s brought %s back from the brink of death.",
+  "mcacorpses.command.status.header": "MCA: Corpses %s status:",
+  "mcacorpses.command.status.bindings": "  MCA root: %s | Corpse bound: %s | Active MCA corpses: %d",
+  "mcacorpses.command.status.hooks": "  Hooks: CorpseRenderer=%s | RecruitCorpseSpawner=%s",
+  "mcacorpses.command.status.integrations": "  Integrations: MobCompat=%s, Townstead=%s, Curios=%s, Recruits=%s, GuardVillagers=%s, Crime=%s, Reputation=%s",
+  "mcacorpses.command.none_nearby": "No MCA villager corpse found within %d blocks.",
+  "mcacorpses.command.cleared": "Removed %d MCA villager corpse(s)."
+}

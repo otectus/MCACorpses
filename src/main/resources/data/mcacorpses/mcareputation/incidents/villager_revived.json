@@ -1,0 +1,34 @@
+{
+  "display": {
+    "translate": "mcacorpses.incident.villager_revived"
+  },
+  "default_delta": 10,
+  "visibility": "public",
+  "severity": "major",
+  "tags": [
+    "benevolence",
+    "revival"
+  ],
+  "retention_ticks": 336000,
+  "decay": {
+    "type": "linear_to_zero",
+    "delay_ticks": 72000,
+    "amount_per_day": 1
+  },
+  "resolution": {
+    "apologized": 0.0,
+    "atoned": 0.0,
+    "forgiven": 0.0,
+    "disproven": 0.0
+  },
+  "gossip": {
+    "tone": "praise",
+    "phrase": "mcacorpses.gossip.villager_revived",
+    "with": [
+      "player",
+      "subject"
+    ]
+  },
+  "max_override_abs": 20,
+  "social_profile": "mcacorpses:villager_revived"
+}

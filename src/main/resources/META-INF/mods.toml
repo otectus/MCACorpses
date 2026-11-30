@@ -1,0 +1,98 @@
+modLoader="javafml"
+loaderVersion="${loader_version_range}"
+license="${mod_license}"
+
+[[mods]]
+modId="${mod_id}"
+version="${mod_version}"
+displayName="${mod_name}"
+authors="${mod_authors}"
+description='''${mod_description}'''
+
+[[dependencies.${mod_id}]]
+    modId="forge"
+    mandatory=true
+    versionRange="${forge_version_range}"
+    ordering="NONE"
+    side="BOTH"
+
+[[dependencies.${mod_id}]]
+    modId="minecraft"
+    mandatory=true
+    versionRange="${minecraft_version_range}"
+    ordering="NONE"
+    side="BOTH"
+
+# Mandatory MCA Reborn dependency across 7.6 and 7.7 lines.
+[[dependencies.${mod_id}]]
+    modId="mca"
+    mandatory=true
+    versionRange="[7.6,8)"
+    ordering="AFTER"
+    side="BOTH"
+
+# Mandatory Corpse mod dependency (henkelmax's Corpse; versions are prefixed with MC version e.g. 1.20.1-1.0.23).
+[[dependencies.${mod_id}]]
+    modId="corpse"
+    mandatory=true
+    versionRange="[1.20.1-1.0.0,)"
+    ordering="AFTER"
+    side="BOTH"
+
+# Optional MCA add-ons and companion mods.
+# All optional mods load BEFORE us (ordering="AFTER") so their entity types, APIs, and integrations are ready.
+[[dependencies.${mod_id}]]
+    modId="mcamobcompat"
+    mandatory=false
+    versionRange="[0.3,)"
+    ordering="AFTER"
+    side="BOTH"
+
+[[dependencies.${mod_id}]]
+    modId="townstead"
+    mandatory=false
+    versionRange="[0.7.5,0.9)"
+    ordering="AFTER"
+    side="BOTH"
+
+[[dependencies.${mod_id}]]
+    modId="mcareputation"
+    mandatory=false
+    versionRange="[0.6,)"
+    ordering="AFTER"
+    side="BOTH"
+
+[[dependencies.${mod_id}]]
+    modId="mcacrime"
+    mandatory=false
+    versionRange="[0.7,)"
+    ordering="AFTER"
+    side="BOTH"
+
+[[dependencies.${mod_id}]]
+    modId="recruits"
+    mandatory=false
+    versionRange="[0,)"
+    ordering="AFTER"
+    side="BOTH"
+
+[[dependencies.${mod_id}]]
+    modId="workers"
+    mandatory=false
+    versionRange="[0,)"
+    ordering="AFTER"
+    side="BOTH"
+
+[[dependencies.${mod_id}]]
+    modId="guardvillagers"
+    mandatory=false
+    versionRange="[0,)"
+    ordering="AFTER"
+    side="BOTH"
+
+[[dependencies.${mod_id}]]
+    modId="curios"
+    mandatory=false
+    versionRange="[0,)"
+    ordering="AFTER"
+    side="BOTH"

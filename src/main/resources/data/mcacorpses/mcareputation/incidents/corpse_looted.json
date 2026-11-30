@@ -1,0 +1,34 @@
+{
+  "display": {
+    "translate": "mcacorpses.incident.corpse_looted"
+  },
+  "default_delta": -5,
+  "visibility": "witnessed",
+  "severity": "moderate",
+  "tags": [
+    "crime",
+    "theft"
+  ],
+  "retention_ticks": 336000,
+  "decay": {
+    "type": "linear_to_zero",
+    "delay_ticks": 24000,
+    "amount_per_day": 2
+  },
+  "resolution": {
+    "apologized": 0.75,
+    "atoned": 0.25,
+    "forgiven": 0.0,
+    "disproven": 0.0
+  },
+  "gossip": {
+    "tone": "condemnation",
+    "phrase": "mcacorpses.gossip.corpse_looted",
+    "with": [
+      "player",
+      "subject"
+    ]
+  },
+  "max_override_abs": 15,
+  "social_profile": "mcacorpses:corpse_looted"
+}

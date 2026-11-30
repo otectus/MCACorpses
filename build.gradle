@@ -1,0 +1,513 @@
+plugins {
+    id 'eclipse'
+    id 'idea'
+    id 'net.minecraftforge.gradle' version '[6.0,6.2)'
+}
+
+version = "${mod_version}+${minecraft_version}"
+group = mod_group_id
+
+base {
+    archivesName = "${mod_id}-forge"
+}
+
+java.toolchain.languageVersion = JavaLanguageVersion.of(17)
+
+println "Java: ${System.getProperty 'java.version'}, JVM: ${System.getProperty 'java.vm.version'} (${System.getProperty 'java.vendor'}), Arch: ${System.getProperty 'os.arch'}"
+
+sourceSets {
+    gameTest {
+        compileClasspath += sourceSets.main.output
+        runtimeClasspath += sourceSets.main.output
+    }
+}
+configurations {
+    gameTestImplementation.extendsFrom implementation
+    gameTestRuntimeOnly.extendsFrom runtimeOnly
+}
+
+minecraft {
+    mappings channel: mapping_channel, version: mapping_version
+
+    copyIdeResources = true
+
+    runs {
+        configureEach {
+            workingDirectory project.file('run')
+            property 'forge.logging.markers', 'REGISTRIES'
+            property 'forge.logging.console.level', 'debug'
+
+            property 'mixin.env.remapRefMap', 'true'
+            property 'mixin.env.refMapRemappingFile', "${projectDir}/build/createSrgToMcp/output.srg"
+            args '-mixin.config=mcacorpses.mixins.json'
+            mods {
+                "${mod_id}" {
+                    source sourceSets.main
+                }
+            }
+        }
+
+        client {
+            property 'forge.enabledGameTestNamespaces', mod_id
+        }
+
+        server {
+            property 'forge.enabledGameTestNamespaces', mod_id
+            args '--nogui'
+        }
+
+        gameTestServer {
+            workingDirectory project.file('run-gametest')
+            property 'forge.enabledGameTestNamespaces', mod_id
+            mods {
+                mcacorpses_tests {
+                    source sourceSets.gameTest
+                }
+            }
+        }
+
+        data {
+            workingDirectory project.file('run-data')
+            args '--mod', mod_id, '--all', '--output', file('src/generated/resources/'), '--existing', file('src/main/resources/')
+        }
+    }
+}
+
+sourceSets.main.resources { srcDir 'src/generated/resources' }
+
+repositories {
+    maven { url = 'https://maven.architectury.dev/' }
+
+    exclusiveContent {
+        forRepository {
+            maven {
+                name = 'Modrinth'
+                url = 'https://api.modrinth.com/maven'
+            }
+        }
+        forRepositories(fg.repository)
+        filter { includeGroup 'maven.modrinth' }
+    }
+}
+
+def devModsDir = layout.buildDirectory.dir('devmods')
+def mcaDevVersion = project.hasProperty('mcaDev77') ? mca_version_77 : mca_version
+
+configurations {
+    devModSource { transitive = false }
+    corpseProbe {
+        canBeConsumed = false
+        transitive = false
+    }
+    recruitsProbe {
+        canBeConsumed = false
+        transitive = false
+    }
+}
+
+ext.mcaProbeVersions = (project.findProperty('mcaProbeVersions') ?: mca_probe_versions)
+        .toString().split(',').collect { it.trim() }.findAll { !it.isEmpty() }
+mcaProbeVersions.eachWithIndex { ver, i ->
+    configurations.create("mcaProbe${i}") {
+        canBeConsumed = false
+        transitive = false
+    }
+}
+
+/** Rewrites every SRG member name (m_123_ / f_123_) in one class file's constant pool. */
+static byte[] remapSrgMembers(byte[] bytes, Map<String, String> names, java.util.regex.Pattern srg) {
+    def input = new DataInputStream(new ByteArrayInputStream(bytes))
+    def buffer = new ByteArrayOutputStream(bytes.length + 256)
+    def output = new DataOutputStream(buffer)
+    output.writeInt(input.readInt())
+    output.writeShort(input.readUnsignedShort())
+    output.writeShort(input.readUnsignedShort())
+    int count = input.readUnsignedShort()
+    output.writeShort(count)
+    boolean changed = false
+    for (int i = 1; i < count; i++) {
+        int tag = input.readUnsignedByte()
+        output.writeByte(tag)
+        switch (tag) {
+            case 1:
+                String text = input.readUTF()
+                String renamed = text.replaceAll(srg) { String match -> names.getOrDefault(match, match) }
+                changed |= renamed != text
+                output.writeUTF(renamed)
+                break
+            case 3: case 4:
+                output.writeInt(input.readInt()); break
+            case 5: case 6:
+                output.writeLong(input.readLong()); i++; break
+            case 7: case 8: case 16: case 19: case 20:
+                output.writeShort(input.readUnsignedShort()); break
+            case 9: case 10: case 11: case 12: case 17: case 18:
+                output.writeShort(input.readUnsignedShort()); output.writeShort(input.readUnsignedShort()); break
+            case 15:
+                output.writeByte(input.readUnsignedByte()); output.writeShort(input.readUnsignedShort()); break
+            default:
+                throw new GradleException("Unknown constant-pool tag ${tag}")
+        }
+    }
+    output.write(input.readAllBytes())
+    return changed ? buffer.toByteArray() : bytes
+}
+
+tasks.register('remapDevMods') {
+    description = 'Builds dev-runtime copies of third-party mod jars with SRG names rewritten to official names.'
+    dependsOn 'createSrgToMcp'
+    def srgToMcp = layout.buildDirectory.file('createSrgToMcp/output.srg')
+    inputs.files(configurations.devModSource)
+    inputs.file(srgToMcp)
+    outputs.dir(devModsDir)
+    doLast {
+        Map<String, String> names = [:]
+        srgToMcp.get().asFile.eachLine { String line ->
+            def parts = line.split(' ')
+            if (line.startsWith('MD: ') && parts.length == 5) {
+                names[parts[1].substring(parts[1].lastIndexOf('/') + 1)] = parts[3].substring(parts[3].lastIndexOf('/') + 1)
+            } else if (line.startsWith('FD: ') && parts.length == 3) {
+                names[parts[1].substring(parts[1].lastIndexOf('/') + 1)] = parts[2].substring(parts[2].lastIndexOf('/') + 1)
+            }
+        }
+        def srg = java.util.regex.Pattern.compile('(?<![A-Za-z0-9_$])[mf]_\\d+_(?![A-Za-z0-9_])')
+        def outDir = devModsDir.get().asFile
+        project.delete(outDir)
+        outDir.mkdirs()
+        configurations.devModSource.files.each { File source ->
+            def target = new File(outDir, source.name.replaceAll(/\.jar$/, '-dev.jar'))
+            int rewritten = 0
+            new java.util.zip.ZipFile(source).withCloseable { zip ->
+                new java.util.zip.ZipOutputStream(new FileOutputStream(target)).withCloseable { out ->
+                    zip.entries().each { entry ->
+                        byte[] bytes = zip.getInputStream(entry).bytes
+                        if (entry.name.endsWith('.class')) {
+                            byte[] remapped = remapSrgMembers(bytes, names, srg)
+                            rewritten += remapped.is(bytes) ? 0 : 1
+                            bytes = remapped
+                        } else if (entry.name.endsWith('refmap.json') || entry.name.endsWith('accesstransformer.cfg')) {
+                            String text = new String(bytes, 'UTF-8')
+                            String renamed = text.replaceAll(srg) { String match -> names.getOrDefault(match, match) }
+                            rewritten += renamed == text ? 0 : 1
+                            bytes = renamed.getBytes('UTF-8')
+                        }
+                        out.putNextEntry(new java.util.zip.ZipEntry(entry.name))
+                        out.write(bytes)
+                        out.closeEntry()
+                    }
+                }
+            }
+            logger.lifecycle("remapDevMods: ${source.name} -> ${target.name} (${rewritten} entries rewritten)")
+        }
+    }
+}
+
+dependencies {
+    minecraft "net.minecraftforge:forge:${minecraft_version}-${forge_version}"
+
+    // Mandatory runtime-only mods for dev runs and GameTests.
+    devModSource "maven.modrinth:minecraft-comes-alive-reborn:${mcaDevVersion}"
+    if (!project.hasProperty('mcaDev77')) {
+        devModSource "dev.architectury:architectury-forge:${architectury_version}"
+    }
+    devModSource "maven.modrinth:corpse:${corpse_version}"
+
+    if (project.hasProperty('withRecruits') || project.hasProperty('withWorkers')) {
+        devModSource "maven.modrinth:villager-recruits:${dev_recruits_version}"
+    }
+    if (project.hasProperty('withWorkers')) {
+        devModSource "maven.modrinth:villager-workers:${dev_workers_version}"
+    }
+    if (project.hasProperty('withTownstead')) {
+        devModSource "maven.modrinth:townstead:${dev_townstead_version}"
+    }
+    if (project.hasProperty('withMobCompat')) {
+        def jarFile = file(project.findProperty('mobCompatJar') ?: '')
+        if (!jarFile.isFile()) {
+            throw new GradleException("-PwithMobCompat needs -PmobCompatJar=<path>; got '${jarFile}'.")
+        }
+        devModSource files(jarFile)
+    }
+    if (project.hasProperty('withCrime')) {
+        def jarFile = file(project.findProperty('crimeJar') ?: '')
+        if (!jarFile.isFile()) {
+            throw new GradleException("-PwithCrime needs -PcrimeJar=<path>; got '${jarFile}'.")
+        }
+        devModSource files(jarFile)
+    }
+    if (project.hasProperty('withReputation')) {
+        def jarFile = file(project.findProperty('reputationJar') ?: '')
+        if (!jarFile.isFile()) {
+            throw new GradleException("-PwithReputation needs -PreputationJar=<path>; got '${jarFile}'.")
+        }
+        devModSource files(jarFile)
+    }
+
+    runtimeOnly files({ configurations.devModSource.files.collect { File source ->
+        devModsDir.get().file(source.name.replaceAll(/\.jar$/, '-dev.jar')).asFile } }).builtBy('remapDevMods')
+
+    mcaProbeVersions.eachWithIndex { ver, i ->
+        add("mcaProbe${i}", "maven.modrinth:minecraft-comes-alive-reborn:${ver}")
+    }
+    corpseProbe "maven.modrinth:corpse:${corpse_version}"
+    recruitsProbe "maven.modrinth:villager-recruits:${dev_recruits_version}"
+
+    testImplementation 'org.junit.jupiter:junit-jupiter-api:5.10.2'
+    testRuntimeOnly 'org.junit.jupiter:junit-jupiter-engine:5.10.2'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+test {
+    useJUnitPlatform()
+    systemProperty 'mcacorpses.projectDir', projectDir.absolutePath
+    inputs.files(mcaProbeVersions.indices.collect { i -> configurations.getByName("mcaProbe${i}") })
+            .withPropertyName('mcaProbeJars')
+    inputs.files(configurations.corpseProbe).withPropertyName('corpseProbeJars')
+    inputs.files(configurations.recruitsProbe).withPropertyName('recruitsProbeJars')
+    doFirst {
+        systemProperty 'mcacorpses.probe.jars', mcaProbeVersions.indices
+                .collect { i -> configurations.getByName("mcaProbe${i}").files }
+                .flatten()
+                .findAll { it.name.contains('minecraft-comes-alive') }
+                .join(File.pathSeparator)
+        systemProperty 'mcacorpses.probe.corpse', configurations.corpseProbe.files.join(File.pathSeparator)
+        systemProperty 'mcacorpses.probe.recruits', configurations.recruitsProbe.files.join(File.pathSeparator)
+    }
+}
+
+tasks.named('processResources', ProcessResources).configure {
+    var replaceProperties = [
+            minecraft_version: minecraft_version, minecraft_version_range: minecraft_version_range,
+            forge_version: forge_version, forge_version_range: forge_version_range,
+            loader_version_range: loader_version_range,
+            mod_id: mod_id, mod_name: mod_name, mod_license: mod_license, mod_version: project.version.toString(),
+            mod_authors: mod_authors, mod_description: mod_description,
+    ]
+    inputs.properties replaceProperties
+
+    filesMatching(['META-INF/mods.toml', 'pack.mcmeta']) {
+        expand replaceProperties + [project: project]
+    }
+}
+
+tasks.named('jar', Jar).configure {
+    manifest {
+        attributes([
+                'Specification-Title'   : mod_id,
+                'Specification-Vendor'  : mod_authors,
+                'Specification-Version' : '1',
+                'Implementation-Title'  : project.name,
+                'Implementation-Version': project.jar.archiveVersion,
+                'Implementation-Vendor' : mod_authors,
+                'MixinConfigs'          : 'mcacorpses.mixins.json'
+        ])
+    }
+    finalizedBy 'reobfJar'
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
+
+tasks.register('checkJarContents') {
+    dependsOn tasks.named('jar')
+    doLast {
+        def forbidden = ['de/maxhenkel/corpse/', 'forge/net/mca/', 'net/mca/', 'forge/net/conczin/mca/',
+                         'net/conczin/mca/', 'dev/architectury/', 'com/aetherianartificer/townstead/',
+                         'dev/otectus/mcamobcompat/', 'dev/otectus/mcacrime/', 'dev/otectus/mcareputation/',
+                         'com/talhanation/', 'tallestegg/guardvillagers/', 'top/theillusivec4/curios/',
+                         'dev/otectus/mcacorpses/gametest/']
+        def forbiddenBytes = ['de/maxhenkel/corpse', 'forge/net/mca', 'net/conczin/mca', 'net/mca/',
+                              'dev/architectury', 'com/aetherianartificer/townstead',
+                              'dev/otectus/mcamobcompat', 'dev/otectus/mcacrime', 'dev/otectus/mcareputation',
+                              'com/talhanation', 'tallestegg/guardvillagers', 'top/theillusivec4/curios',
+                              'dev.architectury']
+        def dottedAllowlist = [
+                'forge.net.mca'                    : ['dev/otectus/mcacorpses/mca/McaBinding.class'],
+                'net.conczin.mca'                  : ['dev/otectus/mcacorpses/mca/McaBinding.class'],
+                'net.mca.'                         : ['dev/otectus/mcacorpses/mca/McaBinding.class'],
+                'de.maxhenkel.corpse'              : ['dev/otectus/mcacorpses/corpse/CorpseBinding.class',
+                                                      'dev/otectus/mcacorpses/hook/mixin/CorpseRendererHook.class'],
+                'com.talhanation.recruits'         : ['dev/otectus/mcacorpses/integration/recruits/RecruitsCompat.class',
+                                                      'dev/otectus/mcacorpses/hook/mixin/RecruitsCorpseHook.class'],
+                'com.aetherianartificer.townstead' : ['dev/otectus/mcacorpses/integration/townstead/TownsteadCompat.class'],
+                'tallestegg.guardvillagers'        : ['dev/otectus/mcacorpses/integration/guardvillagers/GuardVillagersCompat.class'],
+                'top.theillusivec4.curios'         : ['dev/otectus/mcacorpses/integration/curios/CuriosCompat.class'],
+                'dev.otectus.mcamobcompat'         : ['dev/otectus/mcacorpses/integration/mobcompat/MobCompatBridge.class'],
+                'dev.otectus.mcacrime'             : ['dev/otectus/mcacorpses/integration/crime/CrimeBridge.class'],
+                'dev.otectus.mcareputation'        : ['dev/otectus/mcacorpses/integration/reputation/ReputationBridge.class'],
+        ]
+        def allowlisted = dottedAllowlist.values().flatten() as Set
+
+        def jarFile = tasks.named('jar').get().archiveFile.get().asFile
+        def offenders = []
+        def linked = []
+        def allowlistSeen = [] as Set
+        new java.util.zip.ZipFile(jarFile).withCloseable { zip ->
+            zip.entries().each { entry ->
+                if (forbidden.any { entry.name.startsWith(it) }) {
+                    offenders << entry.name
+                }
+                if (entry.name.startsWith('dev/otectus/mcacorpses/') && entry.name.endsWith('.class')) {
+                    def text = new String(zip.getInputStream(entry).bytes, 'ISO-8859-1')
+                    if (allowlisted.contains(entry.name)) {
+                        allowlistSeen << entry.name
+                    }
+                    forbiddenBytes.each { root ->
+                        if (text.contains(root)) {
+                            linked << "${entry.name} -> ${root}"
+                        }
+                    }
+                    dottedAllowlist.each { root, classes ->
+                        if (text.contains(root) && !classes.contains(entry.name)) {
+                            linked << "${entry.name} -> ${root}"
+                        }
+                    }
+                }
+            }
+        }
+        if (!offenders.isEmpty()) {
+            throw new GradleException("Shaded classes found in ${jarFile.name}: ${offenders.take(20)}")
+        }
+        if (!linked.isEmpty()) {
+            throw new GradleException("Class(es) in ${jarFile.name} name a foreign mod outside the allowlist: "
+                    + "${linked.take(20)}. See NoOptionalModStaticLinkTest.")
+        }
+        def missing = allowlisted - allowlistSeen
+        if (!missing.isEmpty()) {
+            throw new GradleException("Allowlisted class(es) missing from ${jarFile.name}: ${missing}.")
+        }
+        logger.lifecycle("checkJarContents: ${jarFile.name} is clean (${allowlisted.size()} allowlisted bridge classes).")
+    }
+}
+
+tasks.register('verifyReobfJar') {
+    group = 'verification'
+    description = 'Fails if the built jar still names Minecraft members by their official (dev-only) names.'
+    dependsOn 'reobfJar'
+    def builtJar = tasks.named('jar', Jar).flatMap { it.archiveFile }
+    inputs.file(builtJar)
+    doLast {
+        def jarPath = builtJar.get().asFile
+        int srgRefs = 0
+        new java.util.zip.ZipFile(jarPath).withCloseable { zip ->
+            zip.entries().each { entry ->
+                if (!entry.name.endsWith('.class')) {
+                    return
+                }
+                def text = new String(zip.getInputStream(entry).bytes, 'ISO-8859-1')
+                if (text =~ /[mf]_\d+_/) {
+                    srgRefs++
+                }
+            }
+        }
+        if (srgRefs == 0) {
+            throw new GradleException("${jarPath.name} names no Minecraft member by its SRG name, so it was never reobfuscated.")
+        }
+        logger.lifecycle("${jarPath.name}: reobfuscated (${srgRefs} classes carry SRG member names).")
+    }
+}
+
+tasks.register('verifyProductionJar') {
+    group = 'verification'
+    description = 'Fails if the built jar is missing shipped resources or carries anything it must not.'
+    dependsOn 'reobfJar'
+    def builtJar = tasks.named('jar', Jar).flatMap { it.archiveFile }
+    inputs.file(builtJar)
+    doLast {
+        def jarFile = builtJar.get().asFile
+        new java.util.zip.ZipFile(jarFile).withCloseable { zip ->
+            def meta = zip.getEntry('META-INF/mods.toml')
+            if (meta == null) {
+                throw new GradleException("${jarFile.name} has no META-INF/mods.toml")
+            }
+            def text = zip.getInputStream(meta).getText('UTF-8')
+            if (text.contains('$' + '{') || !text.contains(project.version.toString()) || !text.contains('modId="forge"')) {
+                throw new GradleException("${jarFile.name}: META-INF/mods.toml is unexpanded or names the wrong version/loader")
+            }
+            ['assets/mcacorpses/lang/en_us.json',
+             'data/mcacorpses/mcareputation/incidents/corpse_looted.json',
+             'data/mcacorpses/mcareputation/incidents/villager_revived.json',
+             'pack.mcmeta', 'mcacorpses.mixins.json',
+             'dev/otectus/mcacorpses/hook/mixin/CorpseRendererHook.class',
+             'dev/otectus/mcacorpses/hook/mixin/RecruitsCorpseHook.class',
+             'dev/otectus/mcacorpses/hook/HookPlugin.class'].each {
+                if (zip.getEntry(it) == null) {
+                    throw new GradleException("${jarFile.name} is missing ${it}")
+                }
+            }
+            def manifest = zip.getInputStream(zip.getEntry('META-INF/MANIFEST.MF')).getText('UTF-8')
+            if (!manifest.contains('MixinConfigs: mcacorpses.mixins.json')) {
+                throw new GradleException("${jarFile.name} does not declare MixinConfigs: mcacorpses.mixins.json")
+            }
+            def hooks = zip.getInputStream(zip.getEntry('mcacorpses.mixins.json')).getText('UTF-8')
+            if (hooks.contains('"refmap"') || !hooks.contains('"required": false')) {
+                throw new GradleException("mcacorpses.mixins.json must be optional and need no refmap")
+            }
+            zip.entries().each { entry ->
+                if (entry.name.endsWith('.jar') || entry.name == 'META-INF/neoforge.mods.toml'
+                        || entry.name.contains('/gametest/') || entry.name.endsWith('Test.class')) {
+                    throw new GradleException("Unexpected production entry ${entry.name} in ${jarFile.name}")
+                }
+                if (entry.name.endsWith('.class')) {
+                    byte[] bytes = zip.getInputStream(entry).bytes
+                    int major = (bytes[6] & 255) * 256 + (bytes[7] & 255)
+                    if (major != 61) {
+                        throw new GradleException("${entry.name} is not a Java 17 class (major ${major})")
+                    }
+                    def symbols = new String(bytes, 'ISO-8859-1')
+                    if (symbols.contains('net/neoforged') || symbols.contains('net.neoforged')) {
+                        throw new GradleException("${entry.name} references NeoForge")
+                    }
+                }
+            }
+        }
+        logger.lifecycle("Verified production jar: ${jarFile.name}")
+    }
+}
+
+tasks.register('installMod') {
+    group = 'build'
+    description = 'Copies the verified, reobfuscated jar into -PmodsDir=<dir> (or $MCACORPSES_MODS_DIR).'
+    dependsOn 'checkJarContents', 'verifyReobfJar', 'verifyProductionJar'
+    def builtJar = tasks.named('jar', Jar).flatMap { it.archiveFile }
+    def target = (project.findProperty('modsDir') ?: System.getenv('MCACORPSES_MODS_DIR'))?.toString()
+    inputs.file(builtJar)
+    doLast {
+        if (!target) {
+            throw new GradleException("No mods folder given. Pass -PmodsDir=<path> or set MCACORPSES_MODS_DIR.")
+        }
+        def modsDir = file(target)
+        if (!modsDir.isDirectory()) {
+            throw new GradleException("Mods folder does not exist: ${modsDir}")
+        }
+        def source = builtJar.get().asFile
+        modsDir.listFiles({ f -> f.name ==~ /^${mod_id}-.*\.jar$/ && f.name != source.name } as FileFilter)
+                ?.each { logger.warn("WARNING: ${it.name} is still in ${modsDir}; remove it to avoid duplicates.") }
+        java.nio.file.Files.copy(source.toPath(), new File(modsDir, source.name).toPath(),
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        logger.lifecycle("Installed ${source.name} to ${modsDir}.")
+    }
+}
+
+tasks.matching { it.name == 'runGameTestServer' }.configureEach {
+    doLast {
+        def log = file('run-gametest/logs/latest.log')
+        if (!log.exists()) {
+            throw new GradleException("No GameTest log at ${log}; the server did not start.")
+        }
+        def text = log.getText('UTF-8')
+        def passed = text =~ /All (\d+) required tests passed/
+        if (!passed.find()) {
+            def failed = text =~ /(\d+) required tests failed/
+            throw new GradleException(failed.find()
+                    ? "${failed.group(1)} required GameTest(s) failed; see ${log}."
+                    : "The GameTest server never reported a result (did it fail to load?); see ${log}.")
+        }
+        logger.lifecycle("GameTests: all ${passed.group(1)} required tests passed.")
+    }
+}
+
+tasks.named('build').configure {
+    dependsOn 'checkJarContents', 'verifyReobfJar', 'verifyProductionJar'
+}

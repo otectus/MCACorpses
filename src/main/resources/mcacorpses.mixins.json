@@ -1,0 +1,16 @@
+{
+  "required": false,
+  "minVersion": "0.8.5",
+  "package": "dev.otectus.mcacorpses.hook.mixin",
+  "compatibilityLevel": "JAVA_17",
+  "plugin": "dev.otectus.mcacorpses.hook.HookPlugin",
+  "mixins": [
+    "RecruitsCorpseHook"
+  ],
+  "client": [
+    "CorpseRendererHook"
+  ],
+  "injectors": {
+    "defaultRequire": 0
+  }
+}

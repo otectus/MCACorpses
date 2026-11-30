@@ -1,0 +1,43 @@
+# Gradle / ForgeGradle
+.gradle/
+build/
+run/
+run-data/
+out/
+src/generated/resources/.cache/
+
+# Eclipse / IntelliJ / VS Code
+*.iml
+*.ipr
+*.iws
+.idea/
+.eclipse/
+.settings/
+.classpath
+.project
+.vscode/
+bin/
+
+# Build/run logs
+*.log
+*.log.gz
+logs/
+
+# Optional-mod jars used only to populate a dev run's mods folder.
+libs/
+
+# Bootstrap scratch
+.bootstrap/
+
+# Session summaries
+docs/summaries/
+
+# Local NeoForge port workspace
+.port-work/
+
+# GameTest server run directory.
+run-gametest/
+
+# Checked-in validation evidence; runtime worlds/JARs remain excluded.
+!docs/validation/*.log
+!docs/validation/**/*.log
