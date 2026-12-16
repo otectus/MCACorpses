@@ -12,7 +12,8 @@ public enum VillagerKind {
     BRIDGED_RECRUIT(true, false),
     BRIDGED_WORKER(true, false),
     BRIDGED_TRADER(true, false),
-    BRIDGED_PILLAGER(true, true);
+    BRIDGED_PILLAGER(true, true),
+    BRIDGED_CHARACTER(true, false);
 
     private final boolean bridged;
     private final boolean hostileByKind;

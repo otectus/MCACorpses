@@ -61,8 +61,9 @@ public final class CorpseInteractionHandler {
             return;
         }
 
-        if (ConfigAccess.bool(McaCorpsesConfig.SERVER.allowNonOwnerAccess, true)
-                && CorpseBinding.serverConfig().onlyOwnerAccess()) {
+        if (CorpseBinding.serverConfig().onlyOwnerAccess()
+                && (serverPlayer.getUUID().equals(data.owner())
+                        || ConfigAccess.bool(McaCorpsesConfig.SERVER.allowNonOwnerAccess, true))) {
             if (CorpseBinding.openCorpseGui(serverPlayer, target)) {
                 event.setCancellationResult(InteractionResult.SUCCESS);
                 event.setCanceled(true);

@@ -25,12 +25,23 @@ public record CorpseAppearancePacket(
     private static final long MAX_NBT_BYTES = 524_288L;
 
     public static CorpseAppearancePacket from(int entityId, McaCorpseData data) {
+        CompoundTag visual = data.snapshotNbt();
+        if (visual.sizeInBytes() > MAX_NBT_BYTES) {
+            visual = new CompoundTag();
+        }
         return new CorpseAppearancePacket(
                 entityId,
                 data.villagerEntityType(),
-                data.villagerName(),
-                data.roleOutfit() == null ? "" : data.roleOutfit(),
-                data.snapshotNbt() == null ? new CompoundTag() : data.snapshotNbt());
+                limit(data.villagerName(), 128),
+                limit(data.roleOutfit(), 256),
+                visual);
+    }
+
+    private static String limit(String value, int length) {
+        if (value == null) {
+            return "";
+        }
+        return value.length() > length ? value.substring(0, length) : value;
     }
 
     public static void encode(CorpseAppearancePacket msg, FriendlyByteBuf buf) {

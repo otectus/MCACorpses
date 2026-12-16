@@ -3,6 +3,8 @@ package dev.otectus.mcacorpses.client;
 import dev.otectus.mcacorpses.McaCorpses;
 import dev.otectus.mcacorpses.McaCorpsesConfig;
 import dev.otectus.mcacorpses.mca.McaBinding;
+import dev.otectus.mcacorpses.corpse.SnapshotSanitizer;
+import dev.otectus.mcacorpses.integration.mobcompat.MobCompatBridge;
 import dev.otectus.mcacorpses.util.ConfigAccess;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -14,25 +16,24 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.ClientPlayerNetworkEvent;
 import net.minecraftforge.event.TickEvent;
+import net.minecraftforge.event.entity.EntityLeaveLevelEvent;
 import net.minecraftforge.event.level.LevelEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 
 import java.util.HashSet;
-import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
 /**
- * Client-side bounded LRU cache of detached MCA villager views keyed by {@code CorpseEntity} runtime ID.
+ * Client-side snapshots and idle-expiring detached render views keyed by {@code CorpseEntity} runtime ID.
  * Views are never added to the client world, never ticked, and carry exact synced appearance + Townstead layers.
  */
 @Mod.EventBusSubscriber(modid = McaCorpses.MOD_ID, value = Dist.CLIENT)
 public final class ClientCorpseRegistry {
 
-    private static final int MAX_ENTRIES = 256;
     private static final long IDLE_EXPIRE_TICKS = 600L;
 
     public static final class VisualEntry {
@@ -41,6 +42,8 @@ public final class ClientCorpseRegistry {
         final String roleOutfit;
         final CompoundTag snapshotNbt;
         LivingEntity dummy;
+        LivingEntity nativeDummy;
+        boolean nativeAppearance;
         ClientLevel level;
         boolean renderRoleOutfitsApplied;
         long lastUsedTick;
@@ -49,12 +52,13 @@ public final class ClientCorpseRegistry {
             this.entityType = entityType;
             this.villagerName = villagerName;
             this.roleOutfit = roleOutfit;
+            this.lastUsedTick = clock;
             this.snapshotNbt = snapshotNbt == null ? new CompoundTag() : snapshotNbt.copy();
         }
     }
 
     private static final Map<Integer, VisualEntry> ENTRIES = new LinkedHashMap<>(64, 0.75F, true);
-    private static final Set<String> FAILED_TYPES = new HashSet<>();
+    private static final Set<Integer> FAILED_VIEWS = new HashSet<>();
     private static long clock;
 
     private ClientCorpseRegistry() {
@@ -67,54 +71,57 @@ public final class ClientCorpseRegistry {
             String roleOutfit,
             CompoundTag snapshotNbt) {
         ENTRIES.put(entityId, new VisualEntry(entityType, villagerName, roleOutfit, snapshotNbt));
-        while (ENTRIES.size() > MAX_ENTRIES) {
-            Iterator<Integer> it = ENTRIES.keySet().iterator();
-            it.next();
-            it.remove();
-        }
+        FAILED_VIEWS.remove(entityId);
     }
 
-    public static LivingEntity getOrCreateView(Entity corpse) {
+    static VisualEntry getOrCreateView(Entity corpse) {
         if (corpse == null || !(corpse.level() instanceof ClientLevel level)) {
             return null;
         }
         VisualEntry entry = ENTRIES.get(corpse.getId());
-        if (entry == null || FAILED_TYPES.contains(entry.entityType)) {
+        if (entry == null || entry.snapshotNbt.isEmpty() || FAILED_VIEWS.contains(corpse.getId())) {
             return null;
         }
         entry.lastUsedTick = clock;
 
-        boolean applyOutfit = entry.roleOutfit != null
-                && !entry.roleOutfit.isBlank()
-                && ConfigAccess.bool(McaCorpsesConfig.CLIENT.renderRoleOutfits, true);
+        CompoundTag nativeNbt = entry.snapshotNbt.getCompound(SnapshotSanitizer.NATIVE_VIEW);
+        ResourceLocation nativeType = ResourceLocation.tryParse(nativeNbt.getString("id"));
+        boolean useNative = nativeType != null && !nativeNbt.isEmpty()
+                && (!entry.snapshotNbt.getBoolean(SnapshotSanitizer.USE_MCA_VIEW)
+                        || MobCompatBridge.usesNativeClientAppearance(nativeType));
+        boolean applyOutfit = !useNative && entry.roleOutfit != null && !entry.roleOutfit.isBlank()
+                && ConfigAccess.bool(McaCorpsesConfig.CLIENT.renderRoleOutfits, true)
+                && MobCompatBridge.showsRoleOutfits();
 
-        if (entry.dummy == null || entry.level != level || entry.renderRoleOutfitsApplied != applyOutfit) {
-            LivingEntity created = createDummy(level, entry, applyOutfit);
-            if (created == null) {
-                FAILED_TYPES.add(entry.entityType);
+        if (entry.dummy == null || entry.level != level || entry.nativeAppearance != useNative
+                || entry.renderRoleOutfitsApplied != applyOutfit) {
+            entry.nativeDummy = nativeNbt.isEmpty() ? null : createDummy(level, nativeType, nativeNbt, null);
+            entry.dummy = useNative ? entry.nativeDummy
+                    : createDummy(level, ResourceLocation.tryParse(entry.entityType), entry.snapshotNbt,
+                            applyOutfit ? entry.roleOutfit : null);
+            if (entry.dummy == null) {
+                entry.dummy = entry.nativeDummy;
+            }
+            if (entry.dummy == null) {
+                FAILED_VIEWS.add(corpse.getId());
                 return null;
             }
-            entry.dummy = created;
             entry.level = level;
+            entry.nativeAppearance = useNative;
             entry.renderRoleOutfitsApplied = applyOutfit;
         }
-        return entry.dummy;
+        return entry;
     }
 
-    public static void markFailedType(Entity corpse, Throwable failure) {
-        if (corpse == null) {
-            return;
-        }
-        VisualEntry entry = ENTRIES.get(corpse.getId());
-        if (entry != null && FAILED_TYPES.add(entry.entityType)) {
-            McaCorpses.LOGGER.warn("Disabling MCA corpse renderer for {} after render error; falling back to default corpse.",
-                    entry.entityType, failure);
+    public static void markFailedView(Entity corpse, Throwable failure) {
+        if (FAILED_VIEWS.add(corpse.getId())) {
+            McaCorpses.LOGGER.warn("Failed to render MCA corpse {}; falling back to the default renderer.",
+                    corpse.getUUID(), failure);
         }
     }
 
-    private static LivingEntity createDummy(ClientLevel level, VisualEntry entry, boolean applyOutfit) {
+    static LivingEntity createDummy(ClientLevel level, ResourceLocation id, CompoundTag snapshot, String outfit) {
         try {
-            ResourceLocation id = ResourceLocation.tryParse(entry.entityType);
             if (id == null) {
                 return null;
             }
@@ -126,7 +133,9 @@ public final class ClientCorpseRegistry {
             if (!(raw instanceof LivingEntity dummy)) {
                 return null;
             }
-            CompoundTag nbt = entry.snapshotNbt.copy();
+            CompoundTag nbt = snapshot.copy();
+            nbt.remove(SnapshotSanitizer.NATIVE_VIEW);
+            nbt.remove(SnapshotSanitizer.COSMETIC_EQUIPMENT);
             nbt.putUUID("UUID", UUID.randomUUID());
             dummy.load(nbt);
             dummy.setInvisible(false);
@@ -135,15 +144,14 @@ public final class ClientCorpseRegistry {
             }
             dummy.hurtTime = 0;
             dummy.deathTime = 0;
-            dummy.setCustomName(null);
             dummy.setCustomNameVisible(false);
-            if (applyOutfit) {
-                McaBinding.setClothes(dummy, entry.roleOutfit);
+            if (outfit != null) {
+                McaBinding.setClothes(dummy, outfit);
             }
             dummy.refreshDimensions();
             return dummy;
         } catch (Throwable t) {
-            McaCorpses.LOGGER.warn("Failed to instantiate MCA corpse preview for {}", entry.entityType, t);
+            McaCorpses.LOGGER.warn("Failed to instantiate MCA corpse preview for {}", id, t);
             return null;
         }
     }
@@ -158,10 +166,23 @@ public final class ClientCorpseRegistry {
             return;
         }
         ClientLevel current = Minecraft.getInstance().level;
-        ENTRIES.values().removeIf(e ->
-                (e.dummy != null && e.level != current) || (clock - e.lastUsedTick) > IDLE_EXPIRE_TICKS);
-        if (clock % 1200 == 0) {
-            FAILED_TYPES.clear();
+        for (VisualEntry entry : ENTRIES.values()) {
+            if (clock - entry.lastUsedTick > IDLE_EXPIRE_TICKS) {
+                entry.dummy = null;
+                entry.nativeDummy = null;
+                entry.level = null;
+            }
+        }
+        ENTRIES.entrySet().removeIf(entry -> clock - entry.getValue().lastUsedTick > IDLE_EXPIRE_TICKS
+                && (current == null || current.getEntity(entry.getKey()) == null));
+        FAILED_VIEWS.retainAll(ENTRIES.keySet());
+    }
+
+    @SubscribeEvent
+    public static void onEntityLeave(EntityLeaveLevelEvent event) {
+        if (event.getLevel().isClientSide()) {
+            ENTRIES.remove(event.getEntity().getId());
+            FAILED_VIEWS.remove(event.getEntity().getId());
         }
     }
 
@@ -169,12 +190,13 @@ public final class ClientCorpseRegistry {
     public static void onLevelUnload(LevelEvent.Unload event) {
         if (event.getLevel().isClientSide()) {
             ENTRIES.clear();
+            FAILED_VIEWS.clear();
         }
     }
 
     @SubscribeEvent
     public static void onLogout(ClientPlayerNetworkEvent.LoggingOut event) {
         ENTRIES.clear();
-        FAILED_TYPES.clear();
+        FAILED_VIEWS.clear();
     }
 }

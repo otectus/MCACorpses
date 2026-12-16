@@ -84,19 +84,22 @@ public final class InventoryClassifier {
             boolean villagerWearsArmor,
             boolean includeUnownedEquipment) {
 
-        GenericLayout<ItemStack> generic = classifyGeneric(
-                kind,
-                preDeathEquipment,
-                primaryInventory,
-                extraDrops,
-                protectedSlots,
-                villagerWearsArmor,
-                includeUnownedEquipment,
-                ItemStack.EMPTY,
-                stack -> stack == null || stack.isEmpty(),
-                ItemStack::copy,
-                InventoryClassifier::consumeMatchingStack);
+        return toCorpseLayout(classifyGeneric(
+                kind, preDeathEquipment, primaryInventory, extraDrops, protectedSlots, villagerWearsArmor,
+                includeUnownedEquipment, ItemStack.EMPTY, stack -> stack == null || stack.isEmpty(), ItemStack::copy,
+                InventoryClassifier::consumeMatchingStack));
+    }
 
+    /** Moves matching items into equipment slots using only items the death actually yielded. */
+    public static CorpseInventoryLayout classifyDrops(
+            Map<EquipmentSlot, ItemStack> equipment, List<ItemStack> carried, List<ItemStack> drops) {
+        return toCorpseLayout(classifyGeneric(
+                VillagerKind.VILLAGER, equipment, carried, drops, Set.of(), false, false,
+                ItemStack.EMPTY, stack -> stack == null || stack.isEmpty(), ItemStack::copy,
+                InventoryClassifier::consumeMatchingStack, true));
+    }
+
+    private static CorpseInventoryLayout toCorpseLayout(GenericLayout<ItemStack> generic) {
         NonNullList<ItemStack> main = NonNullList.withSize(MAIN_INVENTORY_SIZE, ItemStack.EMPTY);
         for (int i = 0; i < MAIN_INVENTORY_SIZE; i++) {
             main.set(i, generic.mainInventory().get(i));
@@ -131,6 +134,24 @@ public final class InventoryClassifier {
             Predicate<T> isEmpty,
             UnaryOperator<T> copyFn,
             BiPredicate<List<T>, T> consumeFn) {
+
+        return classifyGeneric(kind, preDeathEquipment, primaryInventory, extraDrops, protectedSlots,
+                villagerWearsArmor, includeUnownedEquipment, emptyValue, isEmpty, copyFn, consumeFn, false);
+    }
+
+    private static <T> GenericLayout<T> classifyGeneric(
+            VillagerKind kind,
+            Map<EquipmentSlot, T> preDeathEquipment,
+            List<T> primaryInventory,
+            List<T> extraDrops,
+            Set<EquipmentSlot> protectedSlots,
+            boolean villagerWearsArmor,
+            boolean includeUnownedEquipment,
+            T emptyValue,
+            Predicate<T> isEmpty,
+            UnaryOperator<T> copyFn,
+            BiPredicate<List<T>, T> consumeFn,
+            boolean reserveMainHand) {
 
         List<T> mainInventory = filledList(MAIN_INVENTORY_SIZE, emptyValue);
         List<T> armorInventory = filledList(ARMOR_INVENTORY_SIZE, emptyValue);
@@ -193,7 +214,7 @@ public final class InventoryClassifier {
             }
         }
 
-        int nextMainIndex = isEmpty.test(mainInventory.get(0)) ? 0 : 1;
+        int nextMainIndex = reserveMainHand || !isEmpty.test(mainInventory.get(0)) ? 1 : 0;
         for (T stack : remainingPrimary) {
             if (nextMainIndex < MAIN_INVENTORY_SIZE) {
                 mainInventory.set(nextMainIndex++, stack);

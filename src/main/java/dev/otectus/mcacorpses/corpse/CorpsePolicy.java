@@ -31,6 +31,7 @@ public final class CorpsePolicy {
             case BRIDGED_RECRUIT -> ConfigAccess.bool(McaCorpsesConfig.SERVER.enableBridgedRecruits, true);
             case BRIDGED_WORKER -> ConfigAccess.bool(McaCorpsesConfig.SERVER.enableBridgedWorkers, true);
             case BRIDGED_TRADER -> ConfigAccess.bool(McaCorpsesConfig.SERVER.enableBridgedTraders, true);
+            case BRIDGED_CHARACTER -> ConfigAccess.bool(McaCorpsesConfig.COMMON.enableMobCompat, true);
             case BRIDGED_PILLAGER -> ConfigAccess.bool(McaCorpsesConfig.SERVER.enableBridgedPillagers, true);
         };
     }

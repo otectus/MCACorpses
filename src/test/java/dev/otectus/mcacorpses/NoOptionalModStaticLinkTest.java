@@ -43,13 +43,16 @@ class NoOptionalModStaticLinkTest {
 
     private static Map<String, Set<String>> dottedAllowlist() {
         Map<String, Set<String>> map = new LinkedHashMap<>();
-        Set<String> mca = Set.of("dev/otectus/mcacorpses/mca/McaBinding.class");
+        Set<String> mca = Set.of(
+                "dev/otectus/mcacorpses/mca/McaBinding.class",
+                "dev/otectus/mcacorpses/hook/mixin/McaHeadstoneHook.class");
         map.put("forge.net.mca", mca);
         map.put("net.conczin.mca", mca);
         map.put("net.mca.", mca);
         map.put("de.maxhenkel.corpse", Set.of(
                 "dev/otectus/mcacorpses/corpse/CorpseBinding.class",
-                "dev/otectus/mcacorpses/hook/mixin/CorpseRendererHook.class"));
+                "dev/otectus/mcacorpses/hook/mixin/CorpseRendererHook.class",
+                "dev/otectus/mcacorpses/hook/mixin/CorpseTransferHook.class"));
         map.put("com.talhanation.recruits", Set.of(
                 "dev/otectus/mcacorpses/integration/recruits/RecruitsCompat.class",
                 "dev/otectus/mcacorpses/hook/mixin/RecruitsCorpseHook.class"));

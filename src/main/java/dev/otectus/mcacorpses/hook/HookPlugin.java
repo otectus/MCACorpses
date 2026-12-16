@@ -23,6 +23,8 @@ public final class HookPlugin implements IMixinConfigPlugin {
 
     private static final Map<String, String> OWNERS = Map.of(
             "CorpseRendererHook", "corpse",
+            "CorpseTransferHook", "corpse",
+            "McaHeadstoneHook", "mca",
             "RecruitsCorpseHook", "recruits");
 
     @Override

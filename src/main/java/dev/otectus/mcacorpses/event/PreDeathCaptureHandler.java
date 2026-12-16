@@ -71,8 +71,7 @@ public final class PreDeathCaptureHandler {
         if (MobCompatBridge.isHiddenProxy(entity)) {
             return;
         }
-        boolean eligible = McaEntities.isMcaVillagerOrZombie(entity)
-                || MobCompatBridge.resolveActorDeath(entity).isPresent();
+        boolean eligible = McaEntities.isMcaVillagerOrZombie(entity);
         if (!eligible) {
             return;
         }

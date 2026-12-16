@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.1
+
+- Extended corpse support to eligible MCA: Mob Compatibility character adapters, including characters with native models and client-specific rendering preferences.
+- Collected finalized Forge drops, MCA carried inventory, and eligible enlisted identity drops in a single corpse. Crime-generated gear and trade stock follow Crime's drop rules, and revival preserves the updated trade stock.
+- Applied theft reporting to the player whose inventory action removed the loot. Owners can retrieve their own character's possessions without a corpse theft report.
+- Kept corpse appearance data available while a client tracks the corpse, including when the detached model has been idle.
+
 ## 0.1.0
 - Initial Forge 1.20.1 release of **MCA: Corpses**.
 - Unified MCA villager corpses for living MCA villagers, MCA zombie villagers, and `MCA: Mob Compatibility` bridged characters (Guard Villagers, Villager Recruits, Villager Workers, Wandering Traders, Pillagers).

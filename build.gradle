@@ -57,7 +57,7 @@ minecraft {
         }
 
         gameTestServer {
-            workingDirectory project.file('run-gametest')
+            workingDirectory project.file(project.findProperty('gameTestDir') ?: 'run-gametest')
             property 'forge.enabledGameTestNamespaces', mod_id
             mods {
                 mcacorpses_tests {
@@ -77,6 +77,10 @@ sourceSets.main.resources { srcDir 'src/generated/resources' }
 
 repositories {
     maven { url = 'https://maven.architectury.dev/' }
+    maven {
+        url = 'https://dl.cloudsmith.io/public/geckolib3/geckolib/maven/'
+        content { includeGroup 'software.bernie.geckolib' }
+    }
 
     exclusiveContent {
         forRepository {
@@ -234,6 +238,16 @@ dependencies {
             throw new GradleException("-PwithCrime needs -PcrimeJar=<path>; got '${jarFile}'.")
         }
         devModSource files(jarFile)
+        devModSource "software.bernie.geckolib:geckolib-forge-1.20.1:${dev_geckolib_version}"
+    }
+    if (project.hasProperty('devExtraModJars')) {
+        project.property('devExtraModJars').toString().split(File.pathSeparator).each { path ->
+            def jarFile = file(path)
+            if (!jarFile.isFile()) {
+                throw new GradleException("Missing dev runtime mod jar '${jarFile}'.")
+            }
+            devModSource files(jarFile)
+        }
     }
     if (project.hasProperty('withReputation')) {
         def jarFile = file(project.findProperty('reputationJar') ?: '')
@@ -322,12 +336,15 @@ tasks.register('checkJarContents') {
                               'dev/otectus/mcamobcompat', 'dev/otectus/mcacrime', 'dev/otectus/mcareputation',
                               'com/talhanation', 'tallestegg/guardvillagers', 'top/theillusivec4/curios',
                               'dev.architectury']
+        def mcaDottedAllowlist = ['dev/otectus/mcacorpses/mca/McaBinding.class',
+                                  'dev/otectus/mcacorpses/hook/mixin/McaHeadstoneHook.class']
         def dottedAllowlist = [
-                'forge.net.mca'                    : ['dev/otectus/mcacorpses/mca/McaBinding.class'],
-                'net.conczin.mca'                  : ['dev/otectus/mcacorpses/mca/McaBinding.class'],
-                'net.mca.'                         : ['dev/otectus/mcacorpses/mca/McaBinding.class'],
+                'forge.net.mca'                    : mcaDottedAllowlist,
+                'net.conczin.mca'                  : mcaDottedAllowlist,
+                'net.mca.'                         : mcaDottedAllowlist,
                 'de.maxhenkel.corpse'              : ['dev/otectus/mcacorpses/corpse/CorpseBinding.class',
-                                                      'dev/otectus/mcacorpses/hook/mixin/CorpseRendererHook.class'],
+                                                      'dev/otectus/mcacorpses/hook/mixin/CorpseRendererHook.class',
+                                                      'dev/otectus/mcacorpses/hook/mixin/CorpseTransferHook.class'],
                 'com.talhanation.recruits'         : ['dev/otectus/mcacorpses/integration/recruits/RecruitsCompat.class',
                                                       'dev/otectus/mcacorpses/hook/mixin/RecruitsCorpseHook.class'],
                 'com.aetherianartificer.townstead' : ['dev/otectus/mcacorpses/integration/townstead/TownsteadCompat.class'],
@@ -431,6 +448,9 @@ tasks.register('verifyProductionJar') {
              'pack.mcmeta', 'mcacorpses.mixins.json',
              'dev/otectus/mcacorpses/hook/mixin/CorpseRendererHook.class',
              'dev/otectus/mcacorpses/hook/mixin/RecruitsCorpseHook.class',
+             'dev/otectus/mcacorpses/hook/mixin/ForgeDeathDropsHook.class',
+             'dev/otectus/mcacorpses/hook/mixin/CorpseMenuClickHook.class',
+             'dev/otectus/mcacorpses/hook/mixin/CorpseTransferHook.class',
              'dev/otectus/mcacorpses/hook/HookPlugin.class'].each {
                 if (zip.getEntry(it) == null) {
                     throw new GradleException("${jarFile.name} is missing ${it}")
@@ -492,7 +512,7 @@ tasks.register('installMod') {
 
 tasks.matching { it.name == 'runGameTestServer' }.configureEach {
     doLast {
-        def log = file('run-gametest/logs/latest.log')
+        def log = new File(project.file(project.findProperty('gameTestDir') ?: 'run-gametest'), 'logs/latest.log')
         if (!log.exists()) {
             throw new GradleException("No GameTest log at ${log}; the server did not start.")
         }

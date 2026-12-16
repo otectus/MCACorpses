@@ -14,6 +14,12 @@ import java.util.List;
  */
 public final class SnapshotSanitizer {
 
+    public static final String NATIVE_VIEW = "mcacorpses:native_view";
+    public static final String COSMETIC_EQUIPMENT = "mcacorpses:cosmetic_equipment";
+    public static final String USE_MCA_VIEW = "mcacorpses:use_mca_view";
+    public static final String ROLE_OUTFITS = "mcacorpses:role_outfits";
+    public static final String CHARACTER = "mcacorpses:character";
+
     private static final List<String> COMMON_TRANSIENT_KEYS = List.of(
             "Inventory", "Items", "ArmorItems", "HandItems",
             "ActiveEffects", "active_effects",
@@ -51,6 +57,14 @@ public final class SnapshotSanitizer {
         }
         stripMobCompatProxyMetadata(copy);
         return copy;
+    }
+
+    public static CompoundTag sanitizeNativeView(CompoundTag rawEntityNbt) {
+        CompoundTag view = sanitizeForClientRender(rawEntityNbt);
+        if (rawEntityNbt.contains("Attributes", Tag.TAG_LIST)) {
+            view.put("Attributes", rawEntityNbt.getList("Attributes", Tag.TAG_COMPOUND).copy());
+        }
+        return view;
     }
 
     public static CompoundTag sanitizeForRevival(CompoundTag rawEntityNbt) {

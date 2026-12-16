@@ -11,7 +11,7 @@ import net.minecraft.world.phys.AABB;
 import java.util.List;
 
 /**
- * Finds living friendly MCA villager witnesses near a corpse looting event.
+ * Finds living friendly MCA villagers and active MobCompat guards near a corpse looting event.
  */
 public final class WitnessScanner {
 
@@ -28,10 +28,10 @@ public final class WitnessScanner {
         List<LivingEntity> candidates = level.getEntitiesOfClass(LivingEntity.class, box, entity ->
                 entity.isAlive()
                         && !entity.isSleeping()
-                        && McaEntities.isMcaLivingVillager(entity)
+                        && entity.distanceToSqr(corpse) <= radius * radius
                         && !MobCompatBridge.isHiddenProxy(entity)
-                        && !McaEntities.isOutlaw(entity)
-                        && entity.distanceToSqr(corpse) <= radius * radius);
+                        && (McaEntities.isMcaLivingVillager(entity)
+                                ? !McaEntities.isOutlaw(entity) : MobCompatBridge.isActiveGuard(entity)));
 
         if (!requireLineOfSight || looter == null) {
             return candidates;

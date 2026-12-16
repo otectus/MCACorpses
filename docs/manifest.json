@@ -1,0 +1,86 @@
+{
+  "project_slug": "mca-corpses",
+  "project_title": "MCA: Corpses",
+  "mod_id": "mcacorpses",
+  "publish_to_site": true,
+  "versions": [
+    "1.20.1"
+  ],
+  "loaders": [
+    "Forge"
+  ],
+  "guides": [
+    {
+      "file": "GETTING_STARTED.md",
+      "slug": "mca-corpses-getting-started",
+      "title": "MCA: Corpses: Getting Started",
+      "nav_title": "Getting Started",
+      "section": "players",
+      "order": 1,
+      "summary": "Install MCA: Corpses on Forge 1.20.1, review mandatory and optional mod requirements, controls, and follow your first 10 minutes with villager corpses."
+    },
+    {
+      "file": "CORPSES_AND_DECAY.md",
+      "slug": "mca-corpses-corpses-and-decay",
+      "title": "MCA: Corpses: Corpses, Rendering & Decay",
+      "nav_title": "Corpses & Decay",
+      "section": "players",
+      "order": 2,
+      "summary": "Which MCA villagers and bridged NPCs leave corpses, how exact client appearance rendering works, and how skeleton decay and despawn timers operate."
+    },
+    {
+      "file": "LOOTING_AND_REVIVAL.md",
+      "slug": "mca-corpses-looting-and-revival",
+      "title": "MCA: Corpses: Looting, Inventory & Revival",
+      "nav_title": "Looting & Revival",
+      "section": "players",
+      "order": 3,
+      "summary": "Zero-duplication inventory, Townstead armor, and Curios capture, non-owner corpse looting, witness penalties, and Staff of Life revival mechanics."
+    },
+    {
+      "file": "COMMANDS.md",
+      "slug": "mca-corpses-commands",
+      "title": "MCA: Corpses: Commands",
+      "nav_title": "Commands",
+      "section": "pack-makers",
+      "order": 4,
+      "summary": "Full /mcacorpses command reference covering status diagnostics, inspecting nearby corpses, operator revival, and clearing villager corpses."
+    },
+    {
+      "file": "CONFIGURATION.md",
+      "slug": "mca-corpses-configuration",
+      "title": "MCA: Corpses: Configuration",
+      "nav_title": "Configuration",
+      "section": "pack-makers",
+      "order": 5,
+      "summary": "Complete reference for mcacorpses-common.toml, mcacorpses-server.toml, mcacorpses-client.toml, defaultconfigs, and Corpse server settings."
+    },
+    {
+      "file": "COMPATIBILITY.md",
+      "slug": "mca-corpses-compatibility",
+      "title": "MCA: Corpses: Compatibility",
+      "nav_title": "Compatibility",
+      "section": "pack-makers",
+      "order": 6,
+      "summary": "Required dependency ranges, runtime reflective bridges, Mixin hooks, network syncing, and interactions with Mob Compatibility, Townstead, and Curios."
+    },
+    {
+      "file": "PACK_AUTHORS.md",
+      "slug": "mca-corpses-pack-authors",
+      "title": "MCA: Corpses: Pack Authors & Server Operators",
+      "nav_title": "Pack Authors",
+      "section": "pack-makers",
+      "order": 7,
+      "summary": "Overriding MCA: Reputation incidents and language strings via packs, defaultconfigs presets, persistent corpse NBT schema, and world upgrades."
+    },
+    {
+      "file": "FAQ.md",
+      "slug": "mca-corpses-faq",
+      "title": "MCA: Corpses: FAQ & Troubleshooting",
+      "nav_title": "FAQ & Troubleshooting",
+      "section": "players",
+      "order": 8,
+      "summary": "Troubleshooting generic corpse skins, missing guard gear, access locks, theft penalties, Staff of Life blocks, timer settings, and issue reports."
+    }
+  ]
+}

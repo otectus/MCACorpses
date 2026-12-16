@@ -13,6 +13,7 @@ import java.util.concurrent.atomic.AtomicLong;
 public final class Hooks {
 
     public static final String CORPSE_RENDERER = "corpse.renderer";
+    public static final String MCA_HEADSTONES = "mca.headstones";
     public static final String RECRUITS_CORPSE_SPAWNER = "recruits.corpse_spawner";
 
     public record Contract(String id, String owner, String target, String descriptor,
@@ -25,6 +26,11 @@ public final class Hooks {
                     "render(<CorpseEntity>, F, F, PoseStack, MultiBufferSource, I)V",
                     "client",
                     "MCA villager corpses fall back to Corpse's default player renderer"),
+            new Contract(MCA_HEADSTONES, "mca",
+                    "Relationship",
+                    "onDeath(DamageSource)V and placeTombstone(ServerLevel, BlockPos)Optional",
+                    "server",
+                    "MCA Reborn may still place or fill headstones after villager deaths"),
             new Contract(RECRUITS_CORPSE_SPAWNER, "recruits",
                     "RecruitCorpseSpawner",
                     "spawnCorpse(<AbstractInventoryEntity>)Z",
@@ -33,6 +39,8 @@ public final class Hooks {
 
     static final Map<String, String> HANDLERS = Map.of(
             "mcacorpses$renderMcaCorpse", CORPSE_RENDERER,
+            "mcacorpses$skipEmptyHeadstone", MCA_HEADSTONES,
+            "mcacorpses$skipHeadstonePlacement", MCA_HEADSTONES,
             "mcacorpses$suppressRecruitCorpse", RECRUITS_CORPSE_SPAWNER);
 
     private static final Map<String, Integer> INJECTED = new ConcurrentHashMap<>();

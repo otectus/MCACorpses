@@ -26,6 +26,7 @@ public final class McaCorpseData {
     private String villagerName;
     private VillagerKind kind;
     private boolean hostile;
+    private UUID owner;
     private String roleOutfit;
     private OptionalInt homeVillageId = OptionalInt.empty();
     private String homeVillageName;
@@ -87,6 +88,9 @@ public final class McaCorpseData {
         tag.putString("VillagerName", villagerName);
         tag.putString("Kind", kind.name());
         tag.putBoolean("Hostile", hostile);
+        if (owner != null) {
+            tag.putUUID("Owner", owner);
+        }
         if (roleOutfit != null && !roleOutfit.isBlank()) {
             tag.putString("RoleOutfit", roleOutfit);
         }
@@ -130,6 +134,7 @@ public final class McaCorpseData {
         if (tag.contains("SchemaVersion", Tag.TAG_INT)) {
             data.schemaVersion = tag.getInt("SchemaVersion");
         }
+        data.owner = tag.hasUUID("Owner") ? tag.getUUID("Owner") : null;
         data.mcaAge = tag.getInt("McaAge");
         data.mcaEmptyAge = tag.contains("McaEmptyAge", Tag.TAG_INT) ? tag.getInt("McaEmptyAge") : -1;
         data.revived = tag.getBoolean("Revived");
@@ -167,6 +172,14 @@ public final class McaCorpseData {
 
     public boolean hostile() {
         return hostile;
+    }
+
+    public UUID owner() {
+        return owner;
+    }
+
+    public void setOwner(UUID owner) {
+        this.owner = owner;
     }
 
     public String roleOutfit() {

@@ -2,317 +2,378 @@ package dev.otectus.mcacorpses.event;
 
 import dev.otectus.mcacorpses.McaCorpses;
 import dev.otectus.mcacorpses.McaCorpsesConfig;
+import dev.otectus.mcacorpses.corpse.CorpseBinding;
 import dev.otectus.mcacorpses.corpse.CorpsePolicy;
 import dev.otectus.mcacorpses.corpse.InventoryClassifier;
 import dev.otectus.mcacorpses.corpse.McaCorpseData;
 import dev.otectus.mcacorpses.corpse.McaCorpseSpawner;
 import dev.otectus.mcacorpses.corpse.SnapshotSanitizer;
 import dev.otectus.mcacorpses.corpse.VillagerKind;
+import dev.otectus.mcacorpses.integration.crime.CrimeBridge;
 import dev.otectus.mcacorpses.integration.curios.CuriosCompat;
-import dev.otectus.mcacorpses.integration.guardvillagers.GuardVillagersCompat;
 import dev.otectus.mcacorpses.integration.mobcompat.MobCompatBridge;
-import dev.otectus.mcacorpses.integration.recruits.RecruitsCompat;
 import dev.otectus.mcacorpses.integration.townstead.TownsteadCompat;
 import dev.otectus.mcacorpses.mca.McaBinding;
 import dev.otectus.mcacorpses.mca.McaEntities;
 import dev.otectus.mcacorpses.util.ConfigAccess;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.Tag;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.world.Container;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.item.ItemEntity;
-import net.minecraft.world.entity.npc.InventoryCarrier;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.living.LivingConversionEvent;
 import net.minecraftforge.event.entity.living.LivingDeathEvent;
-import net.minecraftforge.event.entity.living.LivingDropsEvent;
 import net.minecraftforge.event.server.ServerStoppingEvent;
 import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.EnumMap;
+import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 
-/**
- * Coordinates MCA villager, MCA zombie villager, and MobCompat-bridged character deaths into unified
- * Corpse mod entities without item duplication or ground drops.
- */
 @Mod.EventBusSubscriber(modid = McaCorpses.MOD_ID)
 public final class VillagerCorpseDeathHandler {
 
-    private record PendingCorpse(
-            ServerLevel level,
-            LivingEntity victim,
-            Vec3 pos,
-            float yRot,
-            VillagerKind kind,
-            McaCorpseData data,
-            Map<EquipmentSlot, ItemStack> equipment,
-            Set<EquipmentSlot> protectedSlots,
-            boolean villagerWearsArmor,
-            List<ItemStack> primaryInventory) {
+    private record DropCapture(LivingEntity source, List<ItemEntity> items, boolean late) {
     }
 
-    private static final Map<UUID, PendingCorpse> PENDING = new ConcurrentHashMap<>();
-    private static final Set<UUID> HANDLED_RECRUITS = ConcurrentHashMap.newKeySet();
+    private static final class PendingCorpse {
+        final LivingDeathEvent death;
+        final ServerLevel level;
+        final Vec3 position;
+        final float yaw;
+        final McaCorpseData data;
+        final Map<EquipmentSlot, ItemStack> equipment;
+        final Map<EquipmentSlot, ItemStack> nativeEquipment;
+        final Set<EquipmentSlot> protectedSlots;
+        final boolean wearsArmor;
+        final boolean captureForgeDrops;
+        final boolean spawnEmpty;
+        final List<DropCapture> captures = new ArrayList<>();
+        final Set<ItemStack> worldDropStacks = Collections.newSetFromMap(new IdentityHashMap<>());
+        final List<ItemStack> legacyCurios = new ArrayList<>();
+        boolean confirmed;
+
+        PendingCorpse(LivingDeathEvent death, ServerLevel level, McaCorpseData data,
+                      Map<EquipmentSlot, ItemStack> equipment, Set<EquipmentSlot> protectedSlots) {
+            this.death = death;
+            this.level = level;
+            this.position = death.getEntity().position();
+            this.yaw = death.getEntity().getYRot();
+            this.data = data;
+            this.equipment = equipment;
+            this.nativeEquipment = data.kind().isBridged() ? currentEquipment(death.getEntity(), false) : Map.of();
+            this.protectedSlots = protectedSlots;
+            this.wearsArmor = data.kind() == VillagerKind.VILLAGER && McaBinding.wearsArmor(death.getEntity());
+            this.captureForgeDrops = ConfigAccess.bool(McaCorpsesConfig.SERVER.captureLivingDrops, true);
+            this.spawnEmpty = ConfigAccess.bool(McaCorpsesConfig.SERVER.spawnEmptyCorpses, true);
+        }
+    }
+
+    // Accessed on the server game thread. Both UUIDs resolve to the same pending corpse.
+    private static final Map<UUID, PendingCorpse> ACTORS = new HashMap<>();
+    private static final Map<UUID, PendingCorpse> IDENTITIES = new HashMap<>();
 
     private VillagerCorpseDeathHandler() {
     }
 
     @SubscribeEvent(priority = EventPriority.LOWEST)
     public static void onLivingDeath(LivingDeathEvent event) {
-        if (event.isCanceled()) {
-            return;
-        }
         LivingEntity victim = event.getEntity();
-        if (victim.level().isClientSide || !(victim.level() instanceof ServerLevel level)) {
-            return;
-        }
-        // Hidden MobCompat proxies NEVER spawn a standalone corpse; death is handled on the visible actor.
-        if (MobCompatBridge.isHiddenProxy(victim)) {
+        if (!(victim.level() instanceof ServerLevel level) || MobCompatBridge.isHiddenProxy(victim)
+                || ACTORS.containsKey(victim.getUUID())) {
             return;
         }
 
+        MobCompatBridge.BridgedDeathContext bridged = null;
         VillagerKind kind;
-        LivingEntity appearanceSource;
-        UUID canonicalUuid;
-        boolean hostile;
-        String roleOutfit = null;
-        Optional<MobCompatBridge.BridgedDeathContext> bridgedOpt = Optional.empty();
-
         if (McaEntities.isMcaLivingVillager(victim)) {
             kind = VillagerKind.VILLAGER;
-            appearanceSource = victim;
-            canonicalUuid = victim.getUUID();
-            hostile = McaEntities.isOutlaw(victim);
         } else if (McaEntities.isMcaZombieVillager(victim)) {
             kind = VillagerKind.ZOMBIE_VILLAGER;
-            appearanceSource = victim;
-            canonicalUuid = victim.getUUID();
-            hostile = true;
         } else {
-            bridgedOpt = MobCompatBridge.resolveActorDeath(victim);
-            if (bridgedOpt.isEmpty()) {
+            bridged = MobCompatBridge.resolveActorDeath(victim).orElse(null);
+            if (bridged == null) {
                 return;
             }
-            MobCompatBridge.BridgedDeathContext ctx = bridgedOpt.get();
-            kind = ctx.kind();
-            appearanceSource = ctx.proxyVillager();
-            canonicalUuid = ctx.canonicalCharacterUuid();
-            hostile = ctx.hostile() || McaEntities.isOutlaw(ctx.proxyVillager());
-            roleOutfit = ctx.roleOutfit();
+            kind = bridged.kind();
         }
-
         if (!CorpsePolicy.shouldHandle(kind)) {
             return;
         }
 
-        // Capture visual & revival NBT immediately before proxy unlinks or entity data mutates.
-        CompoundTag rawNbt = new CompoundTag();
-        appearanceSource.saveWithoutId(rawNbt);
-        String entityTypeId = EntityType.getKey(appearanceSource.getType()).toString();
-        rawNbt.putString("id", entityTypeId);
-        CompoundTag snapshotNbt = SnapshotSanitizer.sanitizeForClientRender(rawNbt);
-        CompoundTag revivalNbt = SnapshotSanitizer.sanitizeForRevival(rawNbt);
-
-        String villagerName = appearanceSource.hasCustomName() && appearanceSource.getCustomName() != null
-                ? appearanceSource.getCustomName().getString()
-                : appearanceSource.getName().getString();
-        if (villagerName.isBlank() && victim.hasCustomName() && victim.getCustomName() != null) {
-            villagerName = victim.getCustomName().getString();
+        LivingEntity identity = bridged == null ? victim : bridged.proxyVillager();
+        LivingEntity profile = identity == null ? victim : identity;
+        CompoundTag raw = saveAppearance(profile);
+        CompoundTag snapshot = SnapshotSanitizer.sanitizeForClientRender(raw);
+        CompoundTag revival = identity == null ? new CompoundTag() : SnapshotSanitizer.sanitizeForRevival(raw);
+        Optional<McaBinding.VillageRef> home = identity == null ? Optional.empty() : McaBinding.homeVillage(identity);
+        UUID character = bridged == null ? victim.getUUID() : bridged.canonicalCharacterUuid();
+        if (bridged != null) {
+            snapshot.put(SnapshotSanitizer.NATIVE_VIEW, SnapshotSanitizer.sanitizeNativeView(
+                    profile == victim ? raw : saveAppearance(victim)));
+            snapshot.putBoolean(SnapshotSanitizer.USE_MCA_VIEW, bridged.mcaAppearance());
+            snapshot.putUUID(SnapshotSanitizer.CHARACTER, character);
+            snapshot.putBoolean(SnapshotSanitizer.ROLE_OUTFITS, bridged.roleOutfits());
         }
-
-        Optional<McaBinding.VillageRef> villageRef = McaBinding.homeVillage(appearanceSource);
-        OptionalInt villageId = villageRef.isPresent()
-                ? OptionalInt.of(villageRef.get().id())
-                : OptionalInt.empty();
-        String villageName = villageRef.map(McaBinding.VillageRef::name).orElse(null);
-
         McaCorpseData data = new McaCorpseData(
-                entityTypeId,
-                canonicalUuid,
-                villagerName,
-                kind,
-                hostile,
-                roleOutfit,
-                villageId,
-                villageName,
-                snapshotNbt,
-                revivalNbt);
+                raw.getString("id"), character,
+                bridged != null && !bridged.mcaAppearance() && victim.hasCustomName()
+                        ? victim.getName().getString() : profile.getName().getString(), kind,
+                kind.isHostileByKind() || identity != null && McaEntities.isOutlaw(identity)
+                        || bridged != null && bridged.hostile(),
+                bridged == null ? null : bridged.roleOutfit(),
+                home.isPresent() ? OptionalInt.of(home.get().id()) : OptionalInt.empty(),
+                home.map(McaBinding.VillageRef::name).orElse(null), snapshot, revival);
+        if (bridged != null) {
+            data.setOwner(bridged.owner());
+        }
 
         PreDeathCaptureHandler.PreDeathSnapshot preDeath = PreDeathCaptureHandler.consume(victim.getUUID());
-        Map<EquipmentSlot, ItemStack> equipment = preDeath != null
-                ? preDeath.equipment()
-                : snapshotCurrentEquipment(victim);
-        Set<EquipmentSlot> protectedSlots = preDeath != null
-                ? preDeath.protectedSlots()
-                : TownsteadCompat.assignedArmorSlots(victim);
-
-        boolean wearsArmor = kind == VillagerKind.VILLAGER && McaBinding.wearsArmor(victim);
-
-        List<ItemStack> primaryInventory = drainPrimaryInventories(victim, kind, bridgedOpt.orElse(null));
-
-        PENDING.put(victim.getUUID(), new PendingCorpse(
-                level,
-                victim,
-                victim.position(),
-                victim.getYRot(),
-                kind,
-                data,
-                equipment,
-                protectedSlots,
-                wearsArmor,
-                primaryInventory));
-
-        if (kind == VillagerKind.BRIDGED_RECRUIT || RecruitsCompat.isRecruitInventoryEntity(victim)) {
-            HANDLED_RECRUITS.add(victim.getUUID());
+        Map<EquipmentSlot, ItemStack> equipment = preDeath == null || bridged != null
+                ? currentEquipment(victim, true) : preDeath.equipment();
+        Set<EquipmentSlot> protectedSlots = preDeath == null
+                ? TownsteadCompat.assignedArmorSlots(victim) : preDeath.protectedSlots();
+        PendingCorpse pending = new PendingCorpse(event, level, data, equipment, protectedSlots);
+        ACTORS.put(victim.getUUID(), pending);
+        if (bridged != null && identity != null
+                && ConfigAccess.bool(McaCorpsesConfig.SERVER.mergeEnlistedCivilianInventory, true)) {
+            IDENTITIES.put(identity.getUUID(), pending);
         }
     }
 
-    @SubscribeEvent(priority = EventPriority.HIGHEST)
-    public static void onLivingConversion(LivingConversionEvent.Post event) {
-        UUID id = event.getEntity().getUUID();
-        PENDING.remove(id);
-        HANDLED_RECRUITS.remove(id);
-    }
-
-    @SubscribeEvent(priority = EventPriority.LOWEST)
-    public static void onLivingDrops(LivingDropsEvent event) {
-        LivingEntity entity = event.getEntity();
-        if (entity.level().isClientSide) {
+    /** Called after the entire Forge event bus returns, including later LOWEST listeners. */
+    public static void afterLivingDrops(LivingEntity entity, Collection<ItemEntity> drops, boolean canceled) {
+        if (!(entity.level() instanceof ServerLevel level)) {
             return;
         }
-        PendingCorpse pending = PENDING.remove(entity.getUUID());
-        if (pending == null) {
+        PendingCorpse pending = ACTORS.get(entity.getUUID());
+        boolean actor = pending != null;
+        if (!actor) {
+            pending = IDENTITIES.get(entity.getUUID());
+            // Mob Compat cancels generated identities' loot and lets enlisted civilians drop their own.
+            if (pending == null || !pending.confirmed || canceled) {
+                return;
+            }
+        }
+        if (level != pending.level || pending.death.isCanceled()
+                || actor && pending.death.getEntity() != entity) {
             return;
         }
-
-        List<ItemStack> extraDrops = new ArrayList<>();
-        if (ConfigAccess.bool(McaCorpsesConfig.SERVER.captureLivingDrops, true) && !event.isCanceled()) {
-            for (ItemEntity itemEntity : event.getDrops()) {
-                if (itemEntity != null && !itemEntity.getItem().isEmpty()) {
-                    extraDrops.add(itemEntity.getItem().copy());
+        if (actor) {
+            if (pending.confirmed) {
+                return;
+            }
+            pending.confirmed = true;
+        }
+        if (!canceled) {
+            if (pending.captureForgeDrops) {
+                pending.captures.add(new DropCapture(entity, new ArrayList<>(drops), false));
+                drops.clear();
+            } else {
+                for (ItemEntity drop : drops) {
+                    if (drop != null) {
+                        pending.worldDropStacks.add(drop.getItem());
+                    }
                 }
             }
-            event.getDrops().clear();
-            event.setCanceled(true);
         }
-        extraDrops.addAll(CuriosCompat.drainRemainingCurios(entity));
+        if (CrimeBridge.isInstalled() && McaEntities.isMcaLivingVillager(entity)
+                && !pending.data.revivalNbt().isEmpty()) {
+            // Crime debits the offer stock when it becomes loot. Revival must use that state.
+            Tag offers = entity.saveWithoutId(new CompoundTag()).get("Offers");
+            pending.data.revivalNbt().remove("Offers");
+            if (offers != null) {
+                pending.data.revivalNbt().put("Offers", offers);
+            }
+        }
 
-        finalizeAndSpawn(pending, extraDrops);
+        // MCA drops its carried inventory through spawnAtLocation after super.die(). Recruits
+        // and other native actors can do the same. Limit capture to this death and release it on settlement.
+        if (entity.captureDrops() == null) {
+            List<ItemEntity> late = new ArrayList<>();
+            entity.captureDrops(late);
+            pending.captures.add(new DropCapture(entity, late, true));
+        }
+        if (actor && !canceled && !pending.data.kind().isBridged() && !CrimeBridge.isInstalled()) {
+            pending.legacyCurios.addAll(CuriosCompat.drainRemainingCurios(entity));
+        }
+    }
+
+    @SubscribeEvent
+    public static void onLivingConversion(LivingConversionEvent.Post event) {
+        PendingCorpse pending = ACTORS.get(event.getEntity().getUUID());
+        if (pending != null && !pending.confirmed) {
+            ACTORS.remove(event.getEntity().getUUID());
+            IDENTITIES.values().removeIf(value -> value == pending);
+        }
     }
 
     @SubscribeEvent
     public static void onServerTick(TickEvent.ServerTickEvent event) {
-        if (event.phase != TickEvent.Phase.END) {
-            return;
-        }
-        if (!PENDING.isEmpty()) {
-            for (PendingCorpse pending : List.copyOf(PENDING.values())) {
-                if (!pending.victim().isRemoved() || pending.victim().isDeadOrDying()) {
-                    List<ItemStack> extras = CuriosCompat.drainRemainingCurios(pending.victim());
-                    finalizeAndSpawn(pending, extras);
-                }
-            }
-            PENDING.clear();
-        }
-        if (!HANDLED_RECRUITS.isEmpty()) {
-            HANDLED_RECRUITS.clear();
+        // Mob Compat relays confirmed actor deaths at END, regardless of mod registration order.
+        if (event.phase == TickEvent.Phase.START) {
+            flush(event.getServer(), true);
+        } else {
+            flush(event.getServer(), false);
         }
     }
 
     @SubscribeEvent
     public static void onServerStopping(ServerStoppingEvent event) {
-        PENDING.clear();
-        HANDLED_RECRUITS.clear();
+        flush(event.getServer(), true);
     }
 
-    public static boolean consumeHandledRecruit(UUID entityUuid) {
-        return entityUuid != null && HANDLED_RECRUITS.remove(entityUuid);
+    public static boolean isCollectingRecruitDrops(UUID id) {
+        PendingCorpse pending = ACTORS.get(id);
+        return pending != null && pending.confirmed && pending.data.kind().isBridged()
+                && pending.captures.stream().anyMatch(capture -> capture.late()
+                        && capture.source() == pending.death.getEntity());
     }
 
-    private static void finalizeAndSpawn(PendingCorpse pending, List<ItemStack> extraDrops) {
-        boolean includeUnowned = ConfigAccess.bool(McaCorpsesConfig.SERVER.dropUnownedGuardEquipment, false);
-        InventoryClassifier.CorpseInventoryLayout layout = InventoryClassifier.classify(
-                pending.kind(),
-                pending.equipment(),
-                pending.primaryInventory(),
-                extraDrops,
-                pending.protectedSlots(),
-                pending.villagerWearsArmor(),
-                includeUnowned);
+    /** Recruits can build a native corpse even when the gamerule disables its loose inventory drops. */
+    public static boolean captureRecruitCorpse(Entity recruit, Entity nativeCorpse) {
+        if (!isCollectingRecruitDrops(recruit.getUUID())) {
+            return false;
+        }
+        Object death = CorpseBinding.getDeath(nativeCorpse);
+        if (death == null) {
+            return false;
+        }
+        PendingCorpse pending = ACTORS.get(recruit.getUUID());
+        List<ItemEntity> items = new ArrayList<>();
+        for (String section : List.of("main", "armor", "offhand", "additional")) {
+            for (ItemStack stack : CorpseBinding.deathList(death, section)) {
+                if (!stack.isEmpty()) {
+                    ItemEntity item = new ItemEntity(pending.level, pending.position.x, pending.position.y,
+                            pending.position.z, stack.copy());
+                    item.setDefaultPickUpDelay();
+                    items.add(item);
+                }
+            }
+        }
+        pending.captures.add(new DropCapture(pending.death.getEntity(), items, true));
+        return true;
+    }
 
-        if (!CorpsePolicy.shouldSpawn(layout.isEmpty())) {
-            McaCorpses.debug("Skipping empty MCA corpse for {} ({}).",
-                    pending.data().villagerName(), pending.data().villagerUuid());
+    private static void flush(MinecraftServer server, boolean includeBridged) {
+        if (ACTORS.isEmpty()) {
             return;
         }
-
-        McaCorpseSpawner.spawn(
-                pending.level(),
-                pending.pos(),
-                pending.yRot(),
-                pending.data(),
-                layout);
+        List<PendingCorpse> ready = new ArrayList<>();
+        ACTORS.values().removeIf(pending -> {
+            if (pending.level.getServer() != server || !includeBridged && pending.data.kind().isBridged()) {
+                return false;
+            }
+            ready.add(pending);
+            return true;
+        });
+        if (!IDENTITIES.isEmpty()) {
+            IDENTITIES.values().removeIf(pending -> pending.level.getServer() == server && includeBridged);
+        }
+        for (PendingCorpse pending : ready) {
+            if (pending.confirmed) {
+                finish(pending);
+            }
+        }
     }
 
-    private static Map<EquipmentSlot, ItemStack> snapshotCurrentEquipment(LivingEntity entity) {
-        EnumMap<EquipmentSlot, ItemStack> eq = new EnumMap<>(EquipmentSlot.class);
+    private static void finish(PendingCorpse pending) {
+        List<ItemStack> carried = new ArrayList<>();
+        List<ItemStack> drops = new ArrayList<>(pending.legacyCurios);
+        List<ItemEntity> originals = new ArrayList<>();
+        Set<ItemEntity> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+        Set<ItemStack> earlierStacks = pending.worldDropStacks;
+        Set<ItemStack> nativeDrops = Collections.newSetFromMap(new IdentityHashMap<>());
+        // A native die() override can emit the same stack object after Forge already captured it.
+        // Equality is insufficient here: two independent identical possessions are both legitimate.
+        for (DropCapture capture : pending.captures) {
+            if (capture.late() && capture.source().captureDrops() == capture.items()) {
+                capture.source().captureDrops(null);
+            }
+            for (ItemEntity item : capture.items()) {
+                if (item == null || item.getItem().isEmpty() || !seen.add(item)
+                        || capture.late() && earlierStacks.contains(item.getItem())) {
+                    continue;
+                }
+                if (!capture.late()) {
+                    earlierStacks.add(item.getItem());
+                }
+                originals.add(item);
+                if (capture.source() == pending.death.getEntity()) {
+                    nativeDrops.add(item.getItem());
+                }
+                (capture.late() ? carried : drops).add(item.getItem());
+            }
+        }
+
+        boolean strict = pending.data.kind().isBridged() || CrimeBridge.isInstalled();
+        Map<EquipmentSlot, ItemStack> equipment = new EnumMap<>(pending.equipment);
+        // Native loot may change the damage value before emitting the original stack.
+        pending.nativeEquipment.forEach((slot, stack) -> {
+            if (nativeDrops.contains(stack)) {
+                equipment.put(slot, stack);
+            }
+        });
+        InventoryClassifier.CorpseInventoryLayout layout = strict
+                ? InventoryClassifier.classifyDrops(equipment, carried, drops)
+                : InventoryClassifier.classify(pending.data.kind(), pending.equipment, carried, drops,
+                        pending.protectedSlots, pending.wearsArmor,
+                        ConfigAccess.bool(McaCorpsesConfig.SERVER.dropUnownedGuardEquipment, false));
+
+        if (pending.data.kind().isBridged()) {
+            CompoundTag cosmetic = new CompoundTag();
+            for (EquipmentSlot slot : EquipmentSlot.values()) {
+                ItemStack stack = pending.equipment.get(slot);
+                if (!stack.isEmpty() && layout.equipment().get(slot.ordinal()).isEmpty()) {
+                    cosmetic.put(slot.getName(), stack.save(new CompoundTag()));
+                }
+            }
+            pending.data.snapshotNbt().put(SnapshotSanitizer.COSMETIC_EQUIPMENT, cosmetic);
+        }
+        if (!CorpsePolicy.shouldSpawn(layout.isEmpty(), pending.spawnEmpty)) {
+            return;
+        }
+        Entity corpse = McaCorpseSpawner.spawn(pending.level, pending.position, pending.yaw, pending.data, layout);
+        if (corpse == null) {
+            originals.forEach(pending.level::addFreshEntity);
+            for (ItemStack stack : pending.legacyCurios) {
+                pending.level.addFreshEntity(new ItemEntity(pending.level, pending.position.x,
+                        pending.position.y, pending.position.z, stack));
+            }
+        }
+    }
+
+    private static CompoundTag saveAppearance(LivingEntity entity) {
+        CompoundTag raw = new CompoundTag();
+        entity.saveWithoutId(raw);
+        raw.putString("id", EntityType.getKey(entity.getType()).toString());
+        return raw;
+    }
+
+    private static Map<EquipmentSlot, ItemStack> currentEquipment(LivingEntity entity, boolean copy) {
+        Map<EquipmentSlot, ItemStack> equipment = new EnumMap<>(EquipmentSlot.class);
         for (EquipmentSlot slot : EquipmentSlot.values()) {
             ItemStack stack = entity.getItemBySlot(slot);
-            eq.put(slot, stack == null || stack.isEmpty() ? ItemStack.EMPTY : stack.copy());
+            equipment.put(slot, copy ? stack.copy() : stack);
         }
-        return eq;
-    }
-
-    private static List<ItemStack> drainPrimaryInventories(
-            LivingEntity victim,
-            VillagerKind kind,
-            MobCompatBridge.BridgedDeathContext bridged) {
-        List<ItemStack> items = new ArrayList<>();
-        if (kind == VillagerKind.VILLAGER && victim instanceof InventoryCarrier carrier) {
-            drainContainer(carrier.getInventory(), items);
-        } else if (kind == VillagerKind.ZOMBIE_VILLAGER) {
-            drainContainer(McaBinding.zombieInventory(victim), items);
-        } else if (bridged != null) {
-            if (victim instanceof InventoryCarrier carrier) {
-                drainContainer(carrier.getInventory(), items);
-            }
-            items.addAll(RecruitsCompat.drainInventory(victim));
-            items.addAll(GuardVillagersCompat.drainInventory(victim));
-
-            if (ConfigAccess.bool(McaCorpsesConfig.SERVER.mergeEnlistedCivilianInventory, true)
-                    && bridged.proxyVillager() instanceof InventoryCarrier proxyCarrier) {
-                drainContainer(proxyCarrier.getInventory(), items);
-            }
-        }
-        return items;
-    }
-
-    private static void drainContainer(Container container, List<ItemStack> out) {
-        if (container == null) {
-            return;
-        }
-        for (int i = 0; i < container.getContainerSize(); i++) {
-            ItemStack stack = container.getItem(i);
-            if (!stack.isEmpty()) {
-                out.add(stack.copy());
-                container.setItem(i, ItemStack.EMPTY);
-            }
-        }
-        container.setChanged();
+        return equipment;
     }
 }

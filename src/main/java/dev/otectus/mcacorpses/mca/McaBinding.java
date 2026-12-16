@@ -19,7 +19,7 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Sole class in MCA: Corpses allowed to name MCA Reborn's Java package roots as strings.
+ * Reflective bridge for MCA Reborn. Mixin target strings are declared in the hooks.
  * Probes all four MCA package layouts (`forge.net.conczin.mca`, `forge.net.mca`, `net.conczin.mca`,
  * `net.mca`) and binds only MCA's own unobfuscated members.
  */

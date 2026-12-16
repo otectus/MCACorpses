@@ -122,12 +122,15 @@ public final class StaffOfLifeRevival {
             return new RevivalResult(false, null, "mcacorpses.revive.failed");
         }
 
-        data.setRevived(true);
-        McaCorpseData.write(corpse, data);
-
         if (!level.addFreshEntity(revived)) {
+            // Loading MCA villager data can mark the family member alive before Forge accepts the spawn.
+            if (level.getEntity(data.villagerUuid()) == null) {
+                McaBinding.setDeceasedInFamilyTree(level, data.villagerUuid(), true);
+            }
             return new RevivalResult(false, null, "mcacorpses.revive.failed");
         }
+        data.setRevived(true);
+        McaCorpseData.write(corpse, data);
 
         if (ConfigAccess.bool(McaCorpsesConfig.SERVER.restoreRemainingCorpseItems, true)) {
             restoreCorpseInventory(level, corpse, revived);

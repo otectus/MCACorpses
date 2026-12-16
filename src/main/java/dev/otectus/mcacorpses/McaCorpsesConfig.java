@@ -56,7 +56,7 @@ public final class McaCorpsesConfig {
                     .comment("Integrate with Townstead assigned armor and revival state resets.")
                     .define("enableTownstead", true);
             enableCurios = builder
-                    .comment("Capture and restore Curios inventory items on MCA villagers when Curios is installed.")
+                    .comment("Collect remaining Curios slots on standalone MCA villager corpses when Curios is installed. Approved Forge drops use captureLivingDrops.")
                     .define("enableCurios", true);
             enableCrime = builder
                     .comment("Report looting friendly villager corpses to MCA: Crime when installed.")
@@ -71,6 +71,7 @@ public final class McaCorpsesConfig {
     public static final class Server {
         public final ForgeConfigSpec.BooleanValue enableVillagerCorpses;
         public final ForgeConfigSpec.BooleanValue enableZombieVillagerCorpses;
+        public final ForgeConfigSpec.BooleanValue disableMcaHeadstones;
         public final ForgeConfigSpec.BooleanValue spawnEmptyCorpses;
         public final ForgeConfigSpec.BooleanValue allowNonOwnerAccess;
         public final ForgeConfigSpec.BooleanValue dropUnownedGuardEquipment;
@@ -108,6 +109,9 @@ public final class McaCorpsesConfig {
             enableZombieVillagerCorpses = builder
                     .comment("Spawn an MCA corpse when an MCA zombie villager dies.")
                     .define("enableZombieVillagerCorpses", true);
+            disableMcaHeadstones = builder
+                    .comment("Prevent MCA Reborn from placing headstones or filling nearby empty ones when villagers die.")
+                    .define("disableMcaHeadstones", false);
             spawnEmptyCorpses = builder
                     .comment("Spawn a corpse even if the villager died carrying no items or equipment.")
                     .define("spawnEmptyCorpses", true);
@@ -115,7 +119,7 @@ public final class McaCorpsesConfig {
                     .comment("Allow any player to open MCA villager corpses even when Corpse's onlyOwnerAccess is enabled.")
                     .define("allowNonOwnerAccess", true);
             dropUnownedGuardEquipment = builder
-                    .comment("Include unowned default MCA guard gear (when VillagerBrain.getArmorWear() is false) in the corpse.")
+                    .comment("Include unowned default MCA guard gear on standalone MCA villager corpses. Crime and bridged mob corpses use approved death drops.")
                     .define("dropUnownedGuardEquipment", false);
             captureLivingDrops = builder
                     .comment("Absorb LivingDropsEvent items (such as Curios and modded drops) into the corpse instead of dropping them on the ground.")
@@ -151,7 +155,7 @@ public final class McaCorpsesConfig {
                     .comment("Spawn unified MCA corpses for Pillagers bridged by MCA: Mob Compatibility.")
                     .define("enableBridgedPillagers", true);
             mergeEnlistedCivilianInventory = builder
-                    .comment("Include an enlisted character's personal MCA inventory alongside the bridged actor's native inventory.")
+                    .comment("Include approved loot from an enlisted character’s linked MCA identity alongside the native actor’s drops.")
                     .define("mergeEnlistedCivilianInventory", true);
             builder.pop();
 
