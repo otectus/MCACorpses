@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.2 — 2026-12-16
+
+- A cancelled Staff of Life revival leaves the corpse and inventory intact. You can retry without losing the villager or duplicating their items.
+- Guard, recruit and worker corpses now respect Mob Compatibility's `keepOriginalGuardRecruitWorkerModels` setting.
+- Active Mob Compatibility guards can witness corpse looting. Proxy entities no longer count as additional witnesses.
+
 ## 0.1.1
 
 - Extended corpse support to eligible MCA: Mob Compatibility character adapters, including characters with native models and client-specific rendering preferences.
